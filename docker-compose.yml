@@ -1,0 +1,90 @@
+version: "3.9"
+
+services:
+
+  # ─── API ──────────────────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ottplayer-api
+    restart: unless-stopped
+    ports:
+      - "1085:1085"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: "http://+:1085"
+      MongoDB__ConnectionString: "mongodb://admin:changeme@mongo:27017/ottplayer?authSource=admin"
+      MongoDB__DatabaseName: "ottplayer"
+      JWT__SecretKey: "${JWT_SECRET_KEY:-CHANGE_ME_IN_PRODUCTION_USE_A_STRONG_SECRET_AT_LEAST_32_CHARACTERS_LONG}"
+      JWT__Issuer: "OttPlayerApi"
+      JWT__Audience: "OttPlayerClients"
+      JWT__AccessTokenExpiryMinutes: "60"
+    volumes:
+      - api-logs:/app/logs
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - ottplayer-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:1085/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  # ─── MongoDB ──────────────────────────────────────────────────────────────
+  mongo:
+    image: mongo:7.0
+    container_name: ottplayer-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: "${MONGO_ROOT_USER:-admin}"
+      MONGO_INITDB_ROOT_PASSWORD: "${MONGO_ROOT_PASSWORD:-changeme}"
+      MONGO_INITDB_DATABASE: ottplayer
+    volumes:
+      - mongo-data:/data/db
+      - ./docker/mongo-init.js:/docker-entrypoint-initdb.d/mongo-init.js:ro
+    networks:
+      - ottplayer-net
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ─── Mongo Express (optional admin UI) ────────────────────────────────────
+  mongo-express:
+    image: mongo-express:1.0.2
+    container_name: ottplayer-mongo-express
+    restart: unless-stopped
+    ports:
+      - "8081:8081"
+    environment:
+      ME_CONFIG_MONGODB_SERVER: mongo
+      ME_CONFIG_MONGODB_PORT: 27017
+      ME_CONFIG_MONGODB_ADMINUSERNAME: "${MONGO_ROOT_USER:-admin}"
+      ME_CONFIG_MONGODB_ADMINPASSWORD: "${MONGO_ROOT_PASSWORD:-changeme}"
+      ME_CONFIG_BASICAUTH_USERNAME: "${ME_BASICAUTH_USER:-admin}"
+      ME_CONFIG_BASICAUTH_PASSWORD: "${ME_BASICAUTH_PASS:-mongoexpress}"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - ottplayer-net
+    profiles:
+      - tools  # Start with: docker compose --profile tools up
+
+volumes:
+  mongo-data:
+    driver: local
+  api-logs:
+    driver: local
+
+networks:
+  ottplayer-net:
+    driver: bridge

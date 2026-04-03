@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(dotnet build:*)",
+      "Bash(docker compose:*)",
+      "Bash(dotnet script:*)",
+      "Bash(dotnet fsi:*)",
+      "Bash(dotnet-script)"
+    ]
+  }
+}

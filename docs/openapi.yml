@@ -1,0 +1,547 @@
+openapi: 3.0.3
+info:
+  title: OttPlayer Backend API
+  version: "1.0"
+  description: |
+    IPTV playlist management backend.
+    Supports M3U/M3U8 playlist upload, channel browsing, JWT authentication,
+    and an admin panel API.
+
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local development
+  - url: https://api.ottplayer.example.com/api/v1
+    description: Production
+
+security:
+  - BearerAuth: []
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+
+    # ─── Auth ──────────────────────────────────────────────────────────────
+    RegisterRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:     { type: string, format: email, example: "user@example.com" }
+        password:  { type: string, minLength: 8, example: "SecurePass123!" }
+        displayName: { type: string, example: "John Doe" }
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:    { type: string, format: email }
+        password: { type: string }
+
+    RefreshTokenRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken: { type: string }
+
+    AuthResponse:
+      type: object
+      properties:
+        accessToken:          { type: string }
+        refreshToken:         { type: string }
+        accessTokenExpiresAt: { type: string, format: date-time }
+        user:                 { $ref: '#/components/schemas/UserDto' }
+
+    UserDto:
+      type: object
+      properties:
+        id:          { type: string }
+        email:       { type: string }
+        displayName: { type: string }
+        role:        { type: string, enum: [User, Admin] }
+        createdAt:   { type: string, format: date-time }
+        lastLoginAt: { type: string, format: date-time, nullable: true }
+
+    # ─── Playlists ─────────────────────────────────────────────────────────
+    PlaylistDto:
+      type: object
+      properties:
+        id:              { type: string }
+        name:            { type: string }
+        description:     { type: string, nullable: true }
+        source:          { type: string, enum: [Upload, Url] }
+        sourceUrl:       { type: string, nullable: true }
+        channelCount:    { type: integer }
+        isValid:         { type: boolean }
+        validationError: { type: string, nullable: true }
+        createdAt:       { type: string, format: date-time }
+        updatedAt:       { type: string, format: date-time }
+
+    CreatePlaylistFromUrlRequest:
+      type: object
+      required: [name, url]
+      properties:
+        name:        { type: string }
+        description: { type: string, nullable: true }
+        url:         { type: string, format: uri }
+
+    # ─── Channels ──────────────────────────────────────────────────────────
+    ChannelDto:
+      type: object
+      properties:
+        id:          { type: string }
+        playlistId:  { type: string }
+        name:        { type: string }
+        streamUrl:   { type: string }
+        logo:        { type: string, nullable: true }
+        group:       { type: string, nullable: true }
+        tvgId:       { type: string, nullable: true }
+        tvgName:     { type: string, nullable: true }
+        tvgLanguage: { type: string, nullable: true }
+        tvgCountry:  { type: string, nullable: true }
+        order:       { type: integer }
+
+    ChannelStreamUrlDto:
+      type: object
+      properties:
+        channelId:  { type: string }
+        name:       { type: string }
+        streamUrl:  { type: string }
+
+    ChannelGroupDto:
+      type: object
+      properties:
+        name:         { type: string }
+        channelCount: { type: integer }
+
+    # ─── Admin ─────────────────────────────────────────────────────────────
+    AdminUserDto:
+      type: object
+      properties:
+        id:            { type: string }
+        email:         { type: string }
+        displayName:   { type: string }
+        role:          { type: string, enum: [User, Admin] }
+        isActive:      { type: boolean }
+        createdAt:     { type: string, format: date-time }
+        lastLoginAt:   { type: string, format: date-time, nullable: true }
+        playlistCount: { type: integer }
+
+    LogEntryDto:
+      type: object
+      properties:
+        id:           { type: string }
+        userId:       { type: string, nullable: true }
+        userEmail:    { type: string, nullable: true }
+        action:       { type: string }
+        details:      { type: string, nullable: true }
+        ipAddress:    { type: string, nullable: true }
+        userAgent:    { type: string, nullable: true }
+        isSuccess:    { type: boolean }
+        errorMessage: { type: string, nullable: true }
+        timestamp:    { type: string, format: date-time }
+
+    # ─── Common ────────────────────────────────────────────────────────────
+    ApiResponseAuth:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:    { $ref: '#/components/schemas/AuthResponse' }
+        message: { type: string, nullable: true }
+        errors:  { type: array, items: { type: string } }
+
+    PagedChannels:
+      type: object
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/ChannelDto' } }
+        page:        { type: integer }
+        pageSize:    { type: integer }
+        totalCount:  { type: integer }
+        totalPages:  { type: integer }
+        hasNextPage: { type: boolean }
+        hasPreviousPage: { type: boolean }
+
+    ErrorResponse:
+      type: object
+      properties:
+        success: { type: boolean, example: false }
+        errors:  { type: array, items: { type: string } }
+
+paths:
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # AUTH
+  # ════════════════════════════════════════════════════════════════════════════
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a new user
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201':
+          description: User registered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiResponseAuth' }
+        '409':
+          description: Email already registered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: Validation failed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate and receive JWT tokens
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiResponseAuth' }
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Obtain a new access token via refresh token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshTokenRequest' }
+      responses:
+        '200':
+          description: New tokens issued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiResponseAuth' }
+        '401':
+          description: Invalid or expired refresh token
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke refresh token (logout)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshTokenRequest' }
+      responses:
+        '204': { description: Logged out }
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Get current user profile
+      responses:
+        '200':
+          description: User profile
+        '401':
+          description: Not authenticated
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # PLAYLISTS
+  # ════════════════════════════════════════════════════════════════════════════
+  /playlists:
+    get:
+      tags: [Playlists]
+      summary: List all playlists for the current user
+      responses:
+        '200':
+          description: List of playlists
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/PlaylistDto' }
+
+  /playlists/upload:
+    post:
+      tags: [Playlists]
+      summary: Upload an M3U/M3U8 file
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [name, file]
+              properties:
+                name:        { type: string }
+                description: { type: string }
+                file:        { type: string, format: binary }
+      responses:
+        '201':
+          description: Playlist created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/PlaylistDto' }
+        '400': { description: Invalid file }
+        '422': { description: Invalid M3U format }
+
+  /playlists/url:
+    post:
+      tags: [Playlists]
+      summary: Add a playlist from a remote URL
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePlaylistFromUrlRequest' }
+      responses:
+        '201':
+          description: Playlist added
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/PlaylistDto' }
+
+  /playlists/{id}:
+    get:
+      tags: [Playlists]
+      summary: Get a playlist by ID
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Playlist details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/PlaylistDto' }
+        '404': { description: Not found }
+    delete:
+      tags: [Playlists]
+      summary: Delete a playlist and all its channels
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Deleted }
+        '404': { description: Not found }
+
+  /playlists/{id}/refresh:
+    post:
+      tags: [Playlists]
+      summary: Re-fetch and re-parse a URL-based playlist
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Playlist refreshed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/PlaylistDto' }
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # CHANNELS
+  # ════════════════════════════════════════════════════════════════════════════
+  /playlists/{playlistId}/channels:
+    get:
+      tags: [Channels]
+      summary: List channels for a playlist
+      parameters:
+        - { in: path,  name: playlistId, required: true, schema: { type: string } }
+        - { in: query, name: page,       schema: { type: integer, default: 1 } }
+        - { in: query, name: pageSize,   schema: { type: integer, default: 50, maximum: 200 } }
+        - { in: query, name: group,      schema: { type: string }, description: Filter by group }
+        - { in: query, name: search,     schema: { type: string }, description: Search by name }
+      responses:
+        '200':
+          description: Paged channel list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/PagedChannels' }
+
+  /playlists/{playlistId}/groups:
+    get:
+      tags: [Channels]
+      summary: List all groups/categories in a playlist
+      parameters:
+        - { in: path, name: playlistId, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Group list with channel counts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/ChannelGroupDto' }
+
+  /channels/{channelId}/stream:
+    get:
+      tags: [Channels]
+      summary: Get stream URL for a channel
+      parameters:
+        - { in: path, name: channelId, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Stream URL
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/ChannelStreamUrlDto' }
+        '404': { description: Channel not found }
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # ADMIN  (requires Admin role)
+  # ════════════════════════════════════════════════════════════════════════════
+  /admin/users:
+    get:
+      tags: [Admin]
+      summary: List all users
+      parameters:
+        - { in: query, name: page,     schema: { type: integer, default: 1 } }
+        - { in: query, name: pageSize, schema: { type: integer, default: 20 } }
+      responses:
+        '200':
+          description: Paged user list
+        '403': { description: Not an admin }
+
+  /admin/users/{userId}:
+    get:
+      tags: [Admin]
+      summary: Get user by ID
+      parameters:
+        - { in: path, name: userId, required: true, schema: { type: string } }
+      responses:
+        '200': { description: User details }
+        '404': { description: Not found }
+    delete:
+      tags: [Admin]
+      summary: Delete user and all their data
+      parameters:
+        - { in: path, name: userId, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Deleted }
+        '404': { description: Not found }
+
+  /admin/users/{userId}/status:
+    patch:
+      tags: [Admin]
+      summary: Activate or deactivate a user
+      parameters:
+        - { in: path, name: userId, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                isActive: { type: boolean }
+      responses:
+        '204': { description: Status updated }
+
+  /admin/users/{userId}/playlists:
+    get:
+      tags: [Admin]
+      summary: Get all playlists for a user
+      parameters:
+        - { in: path, name: userId, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Playlist list }
+
+  /admin/playlists/{playlistId}:
+    delete:
+      tags: [Admin]
+      summary: Admin-delete any playlist
+      parameters:
+        - { in: path, name: playlistId, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Deleted }
+
+  /admin/logs:
+    get:
+      tags: [Admin]
+      summary: Get all audit logs
+      parameters:
+        - { in: query, name: page,     schema: { type: integer, default: 1 } }
+        - { in: query, name: pageSize, schema: { type: integer, default: 50 } }
+      responses:
+        '200': { description: Paged log list }
+
+  /admin/logs/users/{userId}:
+    get:
+      tags: [Admin]
+      summary: Get audit logs for a specific user
+      parameters:
+        - { in: path,  name: userId,   required: true, schema: { type: string } }
+        - { in: query, name: page,     schema: { type: integer, default: 1 } }
+        - { in: query, name: pageSize, schema: { type: integer, default: 50 } }
+      responses:
+        '200': { description: Paged log list }
+
+  /admin/logs/actions/{action}:
+    get:
+      tags: [Admin]
+      summary: Get audit logs filtered by action type
+      parameters:
+        - in: path
+          name: action
+          required: true
+          schema:
+            type: string
+            enum: [Register, Login, Logout, RefreshToken, PlaylistUpload, PlaylistDelete,
+                   PlaylistFetch, ChannelFetch, StreamUrlFetch, AdminUserList, AdminUserDelete,
+                   AdminPlaylistDelete, AdminLogsView, PasswordChange, ApiCall]
+        - { in: query, name: page,     schema: { type: integer, default: 1 } }
+        - { in: query, name: pageSize, schema: { type: integer, default: 50 } }
+      responses:
+        '200': { description: Paged log list }
