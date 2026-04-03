@@ -38,6 +38,7 @@ public class MongoDbContext
     public IMongoCollection<Playlist> Playlists => _database.GetCollection<Playlist>("playlists");
     public IMongoCollection<Channel> Channels => _database.GetCollection<Channel>("channels");
     public IMongoCollection<LogEntry> Logs => _database.GetCollection<LogEntry>("logs");
+    public IMongoCollection<ChannelLogoEntry> ChannelLogos => _database.GetCollection<ChannelLogoEntry>("channel_logos");
 
     private async Task EnsureIndexesAsync()
     {
@@ -76,6 +77,16 @@ public class MongoDbContext
         var logUserIndex = Builders<LogEntry>.IndexKeys.Ascending(l => l.UserId);
         await Logs.Indexes.CreateOneAsync(
             new CreateIndexModel<LogEntry>(logUserIndex, new CreateIndexOptions { Name = "idx_logs_userId" }));
+
+        // ChannelLogos: unique index on normalizedName
+        var logoNameIndex = Builders<ChannelLogoEntry>.IndexKeys.Ascending(e => e.NormalizedName);
+        await ChannelLogos.Indexes.CreateOneAsync(
+            new CreateIndexModel<ChannelLogoEntry>(logoNameIndex, new CreateIndexOptions { Unique = true, Name = "idx_logos_normalizedName" }));
+
+        // ChannelLogos: index on tvgId for fast lookup
+        var logoTvgIdIndex = Builders<ChannelLogoEntry>.IndexKeys.Ascending(e => e.TvgId);
+        await ChannelLogos.Indexes.CreateOneAsync(
+            new CreateIndexModel<ChannelLogoEntry>(logoTvgIdIndex, new CreateIndexOptions { Sparse = true, Name = "idx_logos_tvgId" }));
 
         // TTL index: auto-delete logs older than 90 days
         var logTtlIndex = Builders<LogEntry>.IndexKeys.Ascending(l => l.Timestamp);

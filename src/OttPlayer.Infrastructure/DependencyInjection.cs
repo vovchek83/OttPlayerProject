@@ -4,6 +4,7 @@ using OttPlayer.Application.Interfaces;
 using OttPlayer.Domain.Interfaces;
 using OttPlayer.Infrastructure.MongoDB;
 using OttPlayer.Infrastructure.Repositories;
+using OttPlayer.Domain.Entities;
 using OttPlayer.Infrastructure.Services;
 
 namespace OttPlayer.Infrastructure;
@@ -21,6 +22,7 @@ public static class DependencyInjection
         services.AddScoped<IPlaylistRepository, PlaylistRepository>();
         services.AddScoped<IChannelRepository, ChannelRepository>();
         services.AddScoped<ILogRepository, LogRepository>();
+        services.AddScoped<IChannelLogoRepository, ChannelLogoRepository>();
 
         // JWT
         services.Configure<JwtSettings>(configuration.GetSection("JWT"));

@@ -4,6 +4,7 @@ using OttPlayer.Application.Exceptions;
 using OttPlayer.Application.Interfaces;
 using OttPlayer.Domain.Entities;
 using OttPlayer.Domain.Enums;
+using OttPlayer.Domain.Entities;
 using OttPlayer.Domain.Interfaces;
 
 namespace OttPlayer.Application.Services;
@@ -12,6 +13,7 @@ public class PlaylistService : IPlaylistService
 {
     private readonly IPlaylistRepository _playlistRepo;
     private readonly IChannelRepository _channelRepo;
+    private readonly IChannelLogoRepository _logoRepo;
     private readonly IM3uParserService _parser;
     private readonly ILogService _logService;
     private readonly ILogger<PlaylistService> _logger;
@@ -22,12 +24,14 @@ public class PlaylistService : IPlaylistService
     public PlaylistService(
         IPlaylistRepository playlistRepo,
         IChannelRepository channelRepo,
+        IChannelLogoRepository logoRepo,
         IM3uParserService parser,
         ILogService logService,
         ILogger<PlaylistService> logger)
     {
         _playlistRepo = playlistRepo;
         _channelRepo = channelRepo;
+        _logoRepo = logoRepo;
         _parser = parser;
         _logService = logService;
         _logger = logger;
@@ -70,6 +74,7 @@ public class PlaylistService : IPlaylistService
             if (channels.Count == 0)
                 throw new ValidationException("No channels found in the playlist.");
 
+            await EnrichWithLogosAsync(channels, ct);
             await _channelRepo.BulkInsertAsync(channels, ct);
 
             playlist.ChannelCount = channels.Count;
@@ -131,6 +136,7 @@ public class PlaylistService : IPlaylistService
             if (channels.Count == 0)
                 throw new ValidationException("No channels found in the playlist.");
 
+            await EnrichWithLogosAsync(channels, ct);
             await _channelRepo.BulkInsertAsync(channels, ct);
 
             playlist.ChannelCount = channels.Count;
@@ -210,6 +216,7 @@ public class PlaylistService : IPlaylistService
         await _channelRepo.DeleteByPlaylistIdAsync(playlistId, ct);
 
         var channels = (await _parser.ParseFromStringAsync(rawContent, playlistId, userId, ct)).ToList();
+        await EnrichWithLogosAsync(channels, ct);
         await _channelRepo.BulkInsertAsync(channels, ct);
 
         playlist.ChannelCount = channels.Count;
@@ -220,6 +227,59 @@ public class PlaylistService : IPlaylistService
         _logger.LogInformation("Playlist {PlaylistId} refreshed with {Count} channels", playlistId, channels.Count);
 
         return MapToDto(playlist);
+    }
+
+    /// <summary>
+    /// Saves logos from channels that have them, then fills in logos for channels that don't.
+    /// Matching priority: tvg-id first, then normalized channel name.
+    /// </summary>
+    private async Task EnrichWithLogosAsync(List<Channel> channels, CancellationToken ct)
+    {
+        // 1. Save logos from channels that have them
+        var withLogo = channels.Where(c => !string.IsNullOrWhiteSpace(c.Logo)).ToList();
+        if (withLogo.Count > 0)
+        {
+            var entries = withLogo.Select(c => new ChannelLogoEntry
+            {
+                NormalizedName = c.Name.Trim().ToLowerInvariant(),
+                TvgId = string.IsNullOrWhiteSpace(c.TvgId) ? null : c.TvgId.Trim(),
+                LogoUrl = c.Logo!
+            });
+            await _logoRepo.BulkUpsertAsync(entries, ct);
+        }
+
+        // 2. Fill in missing logos
+        var withoutLogo = channels.Where(c => string.IsNullOrWhiteSpace(c.Logo)).ToList();
+        if (withoutLogo.Count == 0) return;
+
+        // Look up by tvg-id first (more reliable)
+        var tvgIds = withoutLogo
+            .Where(c => !string.IsNullOrWhiteSpace(c.TvgId))
+            .Select(c => c.TvgId!)
+            .Distinct()
+            .ToList();
+
+        var byTvgId = (await _logoRepo.GetByTvgIdsAsync(tvgIds, ct))
+            .ToDictionary(e => e.TvgId!, e => e.LogoUrl);
+
+        // Look up by name for the rest
+        var namesToLookup = withoutLogo
+            .Where(c => string.IsNullOrWhiteSpace(c.TvgId) || !byTvgId.ContainsKey(c.TvgId!))
+            .Select(c => c.Name.Trim().ToLowerInvariant())
+            .Distinct()
+            .ToList();
+
+        var byName = (await _logoRepo.GetByNamesAsync(namesToLookup, ct))
+            .ToDictionary(e => e.NormalizedName, e => e.LogoUrl);
+
+        // Apply
+        foreach (var ch in withoutLogo)
+        {
+            if (!string.IsNullOrWhiteSpace(ch.TvgId) && byTvgId.TryGetValue(ch.TvgId!, out var logoByTvg))
+                ch.Logo = logoByTvg;
+            else if (byName.TryGetValue(ch.Name.Trim().ToLowerInvariant(), out var logoByName))
+                ch.Logo = logoByName;
+        }
     }
 
     private static PlaylistDto MapToDto(Playlist p) => new()

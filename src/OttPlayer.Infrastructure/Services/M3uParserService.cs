@@ -52,6 +52,7 @@ public class M3uParserService : IM3uParserService
         var order = 0;
 
         string? currentExtInf = null;
+        string? currentExtGrp = null;
 
         for (var i = 0; i < lines.Length; i++)
         {
@@ -65,6 +66,13 @@ public class M3uParserService : IM3uParserService
             if (line.StartsWith("#EXTINF:"))
             {
                 currentExtInf = line;
+                continue;
+            }
+
+            if (line.StartsWith("#EXTGRP:", StringComparison.OrdinalIgnoreCase))
+            {
+                currentExtGrp = line[8..].Trim();
+                if (string.IsNullOrWhiteSpace(currentExtGrp)) currentExtGrp = null;
                 continue;
             }
 
@@ -93,6 +101,10 @@ public class M3uParserService : IM3uParserService
                 {
                     channel.Name = $"Channel {order}";
                 }
+
+                // #EXTGRP is a fallback — only used when group-title is absent
+                if (channel.Group == null && currentExtGrp != null)
+                    channel.Group = currentExtGrp;
 
                 if (!string.IsNullOrWhiteSpace(channel.Name))
                     channels.Add(channel);
