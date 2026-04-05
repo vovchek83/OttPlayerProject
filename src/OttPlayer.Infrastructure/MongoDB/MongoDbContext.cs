@@ -39,6 +39,7 @@ public class MongoDbContext
     public IMongoCollection<Channel> Channels => _database.GetCollection<Channel>("channels");
     public IMongoCollection<LogEntry> Logs => _database.GetCollection<LogEntry>("logs");
     public IMongoCollection<ChannelLogoEntry> ChannelLogos => _database.GetCollection<ChannelLogoEntry>("channel_logos");
+    public IMongoCollection<Favorite> Favorites => _database.GetCollection<Favorite>("favorites");
 
     private async Task EnsureIndexesAsync()
     {
@@ -93,5 +94,19 @@ public class MongoDbContext
         await Logs.Indexes.CreateOneAsync(
             new CreateIndexModel<LogEntry>(logTtlIndex,
                 new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(90), Name = "idx_logs_ttl" }));
+
+        // Favorites: unique compound index (one favorite per user+channel)
+        var favUniqueIndex = Builders<Favorite>.IndexKeys
+            .Ascending(f => f.UserId)
+            .Ascending(f => f.ChannelId);
+        await Favorites.Indexes.CreateOneAsync(
+            new CreateIndexModel<Favorite>(favUniqueIndex, new CreateIndexOptions { Unique = true, Name = "idx_favorites_userId_channelId" }));
+
+        // Favorites: index for querying by user + playlist
+        var favPlaylistIndex = Builders<Favorite>.IndexKeys
+            .Ascending(f => f.UserId)
+            .Ascending(f => f.PlaylistId);
+        await Favorites.Indexes.CreateOneAsync(
+            new CreateIndexModel<Favorite>(favPlaylistIndex, new CreateIndexOptions { Name = "idx_favorites_userId_playlistId" }));
     }
 }

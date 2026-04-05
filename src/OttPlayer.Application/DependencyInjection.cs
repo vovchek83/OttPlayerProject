@@ -11,6 +11,7 @@ public static class DependencyInjection
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IPlaylistService, PlaylistService>();
         services.AddScoped<IChannelService, ChannelService>();
+        services.AddScoped<IFavoriteService, FavoriteService>();
         services.AddScoped<ILogService, LogService>();
         services.AddScoped<IAdminService, AdminService>();
 

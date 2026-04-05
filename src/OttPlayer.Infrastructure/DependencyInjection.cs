@@ -21,6 +21,7 @@ public static class DependencyInjection
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IPlaylistRepository, PlaylistRepository>();
         services.AddScoped<IChannelRepository, ChannelRepository>();
+        services.AddScoped<IFavoriteRepository, FavoriteRepository>();
         services.AddScoped<ILogRepository, LogRepository>();
         services.AddScoped<IChannelLogoRepository, ChannelLogoRepository>();
 

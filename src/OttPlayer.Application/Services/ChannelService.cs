@@ -10,17 +10,22 @@ namespace OttPlayer.Application.Services;
 
 public class ChannelService : IChannelService
 {
+    public const string FavoritesGroup = "Favorites";
+
     private readonly IChannelRepository _channelRepo;
     private readonly IPlaylistRepository _playlistRepo;
+    private readonly IFavoriteRepository _favoriteRepo;
     private readonly ILogService _logService;
 
     public ChannelService(
         IChannelRepository channelRepo,
         IPlaylistRepository playlistRepo,
+        IFavoriteRepository favoriteRepo,
         ILogService logService)
     {
         _channelRepo = channelRepo;
         _playlistRepo = playlistRepo;
+        _favoriteRepo = favoriteRepo;
         _logService = logService;
     }
 
@@ -34,7 +39,30 @@ public class ChannelService : IChannelService
         if (playlist.UserId != userId)
             throw new ForbiddenException("You do not have access to this playlist.");
 
+        // Load the user's favorite channel IDs for this playlist (for marking)
+        var favoriteIds = (await _favoriteRepo.GetChannelIdsByUserAndPlaylistAsync(userId, playlistId, ct)).ToHashSet();
+
         IEnumerable<Channel> channels;
+
+        if (group == FavoritesGroup)
+        {
+            // Return only favorited channels from this playlist
+            if (favoriteIds.Count == 0)
+                return PagedResult<ChannelDto>.Create([], page, pageSize, 0);
+
+            var all = await _channelRepo.GetByPlaylistIdAsync(playlistId, ct);
+            channels = all.Where(c => favoriteIds.Contains(c.Id));
+
+            var channelList = channels.ToList();
+            var skip = (page - 1) * pageSize;
+            var paged = channelList.Skip(skip).Take(pageSize);
+
+            await _logService.LogAsync(userId, null, LogAction.ChannelFetch,
+                $"Favorites fetched for playlist {playlistId}", ct: ct);
+
+            return PagedResult<ChannelDto>.Create(
+                paged.Select(c => MapToDto(c, isFavorite: true)), page, pageSize, channelList.Count);
+        }
 
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -56,17 +84,18 @@ public class ChannelService : IChannelService
                 $"Channels fetched for playlist {playlistId}", ct: ct);
 
             return PagedResult<ChannelDto>.Create(
-                channels.Select(MapToDto), page, pageSize, total);
+                channels.Select(c => MapToDto(c, favoriteIds.Contains(c.Id))), page, pageSize, total);
         }
 
-        var channelList = channels.ToList();
-        var skip = (page - 1) * pageSize;
-        var paged = channelList.Skip(skip).Take(pageSize);
+        var list = channels.ToList();
+        var s = (page - 1) * pageSize;
+        var pagedItems = list.Skip(s).Take(pageSize);
 
         await _logService.LogAsync(userId, null, LogAction.ChannelFetch,
             $"Channels fetched for playlist {playlistId}", ct: ct);
 
-        return PagedResult<ChannelDto>.Create(paged.Select(MapToDto), page, pageSize, channelList.Count);
+        return PagedResult<ChannelDto>.Create(
+            pagedItems.Select(c => MapToDto(c, favoriteIds.Contains(c.Id))), page, pageSize, list.Count);
     }
 
     public async Task<ChannelStreamUrlDto> GetStreamUrlAsync(string channelId, string userId, CancellationToken ct = default)
@@ -106,14 +135,23 @@ public class ChannelService : IChannelService
             .GroupBy(c => c.Group ?? "Ungrouped")
             .ToDictionary(g => g.Key, g => g.Count());
 
-        return groups.Select(g => new ChannelGroupDto
+        var result = groups.Select(g => new ChannelGroupDto
         {
             Name = g,
             ChannelCount = channelsByGroup.GetValueOrDefault(g, 0)
-        });
+        }).ToList();
+
+        // Prepend Favorites if the user has any for this playlist
+        var favCount = await _favoriteRepo.CountByUserAndPlaylistAsync(userId, playlistId, ct);
+        if (favCount > 0)
+        {
+            result.Insert(0, new ChannelGroupDto { Name = FavoritesGroup, ChannelCount = favCount });
+        }
+
+        return result;
     }
 
-    private static ChannelDto MapToDto(Channel c) => new()
+    private static ChannelDto MapToDto(Channel c, bool isFavorite = false) => new()
     {
         Id = c.Id,
         PlaylistId = c.PlaylistId,
@@ -125,6 +163,7 @@ public class ChannelService : IChannelService
         TvgName = c.TvgName,
         TvgLanguage = c.TvgLanguage,
         TvgCountry = c.TvgCountry,
-        Order = c.Order
+        Order = c.Order,
+        IsFavorite = isFavorite,
     };
 }

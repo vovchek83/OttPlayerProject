@@ -13,6 +13,7 @@ public class ChannelDto
     public string? TvgLanguage { get; set; }
     public string? TvgCountry { get; set; }
     public int Order { get; set; }
+    public bool IsFavorite { get; set; }
 }
 
 public class ChannelStreamUrlDto
